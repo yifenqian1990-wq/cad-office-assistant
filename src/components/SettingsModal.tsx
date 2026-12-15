@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { AppSettings, ApiKey } from '../hooks/useSettings';
+import { AppSettings, ApiKey, AntigravityNode, DEFAULT_ANTIGRAVITY_NODES } from '../hooks/useSettings';
 import { GoogleGenAI } from '@google/genai';
 import { 
   X, Plus, Trash2, Edit2, Check, Key, RefreshCw, FolderOpen, 
@@ -27,6 +27,7 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
     deepseek: string[];
     gemini: string[];
     openai: string[];
+    antigravity: string[];
   }>(() => {
     try {
       const cached = localStorage.getItem('autocad_ai_cached_models');
@@ -35,16 +36,17 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
         return {
           deepseek: Array.isArray(parsed.deepseek) ? parsed.deepseek : [],
           gemini: Array.isArray(parsed.gemini) ? parsed.gemini : [],
-          openai: Array.isArray(parsed.openai) ? parsed.openai : []
+          openai: Array.isArray(parsed.openai) ? parsed.openai : [],
+          antigravity: Array.isArray(parsed.antigravity) ? parsed.antigravity : []
         };
       }
     } catch {}
-    return { deepseek: [], gemini: [], openai: [] };
+    return { deepseek: [], gemini: [], openai: [], antigravity: [] };
   });
 
-  const [fetchingProvider, setFetchingProvider] = useState<'deepseek' | 'gemini' | 'openai' | null>(null);
+  const [fetchingProvider, setFetchingProvider] = useState<'deepseek' | 'gemini' | 'openai' | 'antigravity' | null>(null);
   const [fetchStatus, setFetchStatus] = useState<{
-    provider: 'deepseek' | 'gemini' | 'openai' | null;
+    provider: 'deepseek' | 'gemini' | 'openai' | 'antigravity' | null;
     type: 'success' | 'error' | null;
     message: string;
   }>({ provider: null, type: null, message: '' });
@@ -197,6 +199,72 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
     }));
   };
 
+  // Antigravity multi-gateway management
+  const getAgNodes = (): AntigravityNode[] => {
+    return (localSettings.antigravityNodes && localSettings.antigravityNodes.length > 0)
+      ? localSettings.antigravityNodes
+      : DEFAULT_ANTIGRAVITY_NODES;
+  };
+
+  const handleSelectAgNode = (node: AntigravityNode) => {
+    setLocalSettings(prev => ({
+      ...prev,
+      antigravityNodes: getAgNodes(),
+      activeAntigravityNodeId: node.id,
+      antigravityBaseUrl: node.baseUrl,
+      antigravityModel: node.model,
+      antigravityToken: node.token || ''
+    }));
+    setFetchStatus({ provider: null, type: null, message: '' });
+  };
+
+  const handleAddAgNode = () => {
+    const nodes = getAgNodes();
+    const newNode: AntigravityNode = {
+      id: `ag-${crypto.randomUUID().slice(0, 8)}`,
+      name: `自定义反重力节点 ${nodes.length + 1}`,
+      baseUrl: 'http://192.168.10.109:8770/v1',
+      model: 'gemini-3.8-flash-medium',
+      token: ''
+    };
+    setLocalSettings(prev => ({
+      ...prev,
+      antigravityNodes: [...nodes, newNode],
+      activeAntigravityNodeId: newNode.id,
+      antigravityBaseUrl: newNode.baseUrl,
+      antigravityModel: newNode.model,
+      antigravityToken: ''
+    }));
+    setEditingKeyId(newNode.id);
+  };
+
+  const handleUpdateAgNode = (id: string, field: keyof AntigravityNode, value: string) => {
+    const nodes = getAgNodes().map(n => n.id === id ? { ...n, [field]: value } : n);
+    const activeId = localSettings.activeAntigravityNodeId || nodes[0]?.id;
+    const patch: Partial<AppSettings> = { antigravityNodes: nodes };
+    if (id === activeId) {
+      if (field === 'baseUrl') patch.antigravityBaseUrl = value;
+      if (field === 'model') patch.antigravityModel = value;
+      if (field === 'token') patch.antigravityToken = value;
+    }
+    setLocalSettings(prev => ({ ...prev, ...patch }));
+  };
+
+  const handleDeleteAgNode = (id: string) => {
+    const nodes = getAgNodes().filter(n => n.id !== id);
+    if (nodes.length === 0) return;
+    const isDeletingActive = (localSettings.activeAntigravityNodeId || '') === id;
+    const nextActive = isDeletingActive ? nodes[0] : nodes.find(n => n.id === localSettings.activeAntigravityNodeId) || nodes[0];
+    setLocalSettings(prev => ({
+      ...prev,
+      antigravityNodes: nodes,
+      activeAntigravityNodeId: nextActive.id,
+      antigravityBaseUrl: nextActive.baseUrl,
+      antigravityModel: nextActive.model,
+      antigravityToken: nextActive.token || ''
+    }));
+  };
+
   // Helper to fetch available models for Gemini with multi-strategy fallback
   const fetchGeminiModels = async (apiKey: string): Promise<{ models: string[]; message?: string }> => {
     const cleanKey = apiKey.trim().replace(/^["']|["']$/g, '');
@@ -315,12 +383,12 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
     };
   };
 
-  // Helper to fetch available models for OpenAI compatible endpoints (DeepSeek, SiliconFlow, OpenRouter, etc.)
-  const fetchOpenAICompatibleModels = async (baseUrl: string, apiKey: string, providerType: 'deepseek' | 'openai'): Promise<{ models: string[]; message?: string }> => {
+  // Helper to fetch available models for OpenAI compatible endpoints (DeepSeek, SiliconFlow, OpenRouter, Antigravity, etc.)
+  const fetchOpenAICompatibleModels = async (baseUrl: string, apiKey: string, providerType: 'deepseek' | 'openai' | 'antigravity'): Promise<{ models: string[]; message?: string }> => {
     const cleanKey = apiKey.trim().replace(/^["']|["']$/g, '');
     let cleanBaseUrl = (baseUrl || '').trim().replace(/\/+$/, '');
     if (!cleanBaseUrl.startsWith('http://') && !cleanBaseUrl.startsWith('https://')) {
-      cleanBaseUrl = 'https://' + cleanBaseUrl;
+      cleanBaseUrl = (providerType === 'antigravity' ? 'http://' : 'https://') + cleanBaseUrl;
     }
     cleanBaseUrl = cleanBaseUrl.replace(/\/chat\/completions$/, '').replace(/\/chat$/, '');
 
@@ -336,12 +404,11 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
     let lastError = '';
     for (const url of urlsToTry) {
       try {
+        const headers: Record<string, string> = { 'Accept': 'application/json' };
+        if (cleanKey) headers['Authorization'] = `Bearer ${cleanKey}`;
         const res = await fetch(url, {
           method: 'GET',
-          headers: {
-            'Authorization': `Bearer ${cleanKey}`,
-            'Accept': 'application/json'
-          }
+          headers
         });
         if (res.ok) {
           const json = await res.json();
@@ -367,6 +434,13 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
       } catch (e: any) {
         lastError = e.message || '网络请求失败';
       }
+    }
+
+    if (providerType === 'antigravity') {
+      return {
+        models: ['flash', 'pro', 'flash_lite'],
+        message: lastError ? `连接网关获取列表失败 (${lastError})，已加载默认反重力模型档位。` : '已加载默认谷歌反重力模型档位。'
+      };
     }
 
     // If /models endpoint is not supported (e.g. DeepSeek official endpoint returns 404 on /models), fallback to standard models
@@ -398,14 +472,17 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
     };
   };
 
-  const handleFetchModels = async (provider: 'deepseek' | 'gemini' | 'openai') => {
+  const handleFetchModels = async (provider: 'deepseek' | 'gemini' | 'openai' | 'antigravity') => {
     setFetchingProvider(provider);
     setFetchStatus({ provider, type: null, message: '' });
 
     try {
       let result: { models: string[]; message?: string } = { models: [] };
 
-      if (provider === 'deepseek') {
+      if (provider === 'antigravity') {
+        const baseUrl = localSettings.antigravityBaseUrl || 'http://127.0.0.1:8769/v1';
+        result = await fetchOpenAICompatibleModels(baseUrl, localSettings.antigravityToken || '', 'antigravity');
+      } else if (provider === 'deepseek') {
         const activeKey = (localSettings.deepseekKeys || []).find(k => k.key.trim().length > 0)?.key || (localSettings.openaiKey?.trim() || '');
         if (!activeKey) {
           throw new Error('请先在上方添加并填写有效的 DeepSeek API Key 密钥');
@@ -504,6 +581,22 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
         }
         setTestingStatus('success');
         setTestingMessage('Gemini API 连接测试成功！');
+      } else if (localSettings.activeProvider === 'antigravity') {
+        let baseUrl = (localSettings.antigravityBaseUrl || 'http://127.0.0.1:8769/v1').trim().replace(/\/+$/, '');
+        if (!baseUrl.startsWith('http://') && !baseUrl.startsWith('https://')) {
+          baseUrl = 'http://' + baseUrl;
+        }
+        const rootUrl = baseUrl.endsWith('/v1') ? baseUrl.slice(0, -3) : baseUrl;
+        const healthRes = await fetch(`${rootUrl}/health`);
+        if (!healthRes.ok) {
+          throw new Error(`无法连接反重力网关 (${healthRes.status})`);
+        }
+        const healthJson = await healthRes.json();
+        if (!healthJson.connected) {
+          throw new Error(healthJson.error || '反重力网关已启动，但尚未连接到本地 Antigravity 客户端');
+        }
+        setTestingStatus('success');
+        setTestingMessage(`谷歌反重力连接测试成功！(${healthJson.ls_address})`);
       } else {
         if (!localSettings.openaiKey) {
           throw new Error('请先填写 OpenAI API Key');
@@ -609,11 +702,11 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
           {/* Provider Tabs */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-gray-700 uppercase tracking-wider">选择 AI 服务商</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button
                 type="button"
                 onClick={() => setLocalSettings(prev => ({ ...prev, activeProvider: 'deepseek' }))}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
                   localSettings.activeProvider === 'deepseek'
                     ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm ring-2 ring-blue-500/20'
                     : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
@@ -622,13 +715,13 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
                 <span className="font-bold flex items-center gap-1">
                   DeepSeek <Sparkles size={12} className="text-blue-500" />
                 </span>
-                <span className="text-[10px] text-gray-500 font-normal">深度求索 (推荐)</span>
+                <span className="text-[10px] text-gray-500 font-normal">深度求索</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setLocalSettings(prev => ({ ...prev, activeProvider: 'gemini' }))}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
                   localSettings.activeProvider === 'gemini'
                     ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm ring-2 ring-blue-500/20'
                     : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
@@ -641,7 +734,7 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
               <button
                 type="button"
                 onClick={() => setLocalSettings(prev => ({ ...prev, activeProvider: 'openai' }))}
-                className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
                   localSettings.activeProvider === 'openai'
                     ? 'border-blue-600 bg-blue-50 text-blue-700 shadow-sm ring-2 ring-blue-500/20'
                     : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
@@ -649,6 +742,21 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
               >
                 <span className="font-bold">OpenAI 兼容</span>
                 <span className="text-[10px] text-gray-500 font-normal">中转/自定义</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setLocalSettings(prev => ({ ...prev, activeProvider: 'antigravity' }))}
+                className={`py-2.5 px-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition-all ${
+                  localSettings.activeProvider === 'antigravity'
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-700 shadow-sm ring-2 ring-indigo-500/20'
+                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50'
+                }`}
+              >
+                <span className="font-bold flex items-center gap-1">
+                  谷歌反重力 <Bot size={12} className="text-indigo-500" />
+                </span>
+                <span className="text-[10px] text-indigo-600/80 font-normal">Antigravity直连</span>
               </button>
             </div>
           </div>
@@ -1109,6 +1217,201 @@ export function SettingsModal({ isOpen, onClose, settings, onSave, chatHistory }
               </div>
             </div>
           )}
+
+          {/* Google Antigravity Panel */}
+          {localSettings.activeProvider === 'antigravity' && (() => {
+            const agNodes = getAgNodes();
+            const activeNodeId = localSettings.activeAntigravityNodeId || agNodes[0]?.id;
+            const activeNode = agNodes.find(n => n.id === activeNodeId) || agNodes[0];
+
+            return (
+              <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
+                <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-800 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Bot size={14} className="text-indigo-600" />
+                    <span>谷歌反重力 (Google Antigravity) 多节点网关</span>
+                  </div>
+                  <p className="text-[11px] text-indigo-700/90 leading-relaxed">
+                    支持在 <strong>109 手机反重力 (24小时在线)</strong> 与 <strong>电脑本地反重力</strong> 等多个网关之间自由切换。提问、系统提示词与 CAD 附件上下文将直接发送给选中节点生成代码并流式返回。
+                  </p>
+                </div>
+
+                {/* Antigravity Gateway Nodes List */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-gray-800">选择反重力网关节点 ({agNodes.length} 个)</label>
+                    <button
+                      type="button"
+                      onClick={handleAddAgNode}
+                      className="flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-700 transition-colors"
+                    >
+                      <Plus size={14} /> 添加网关节点
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {agNodes.map((node) => {
+                      const isActive = node.id === activeNode?.id;
+                      return (
+                        <div
+                          key={node.id}
+                          onClick={() => handleSelectAgNode(node)}
+                          className={`rounded-xl p-3 border transition-all cursor-pointer space-y-2 ${
+                            isActive
+                              ? 'bg-indigo-50/70 border-indigo-500 ring-1 ring-indigo-500/30 shadow-xs'
+                              : 'bg-gray-50 border-gray-200 hover:border-indigo-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <input
+                                type="radio"
+                                name="activeAntigravityNode"
+                                checked={isActive}
+                                onChange={() => handleSelectAgNode(node)}
+                                className="accent-indigo-600 cursor-pointer"
+                              />
+                              {editingKeyId === node.id ? (
+                                <input
+                                  autoFocus
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="bg-white border border-indigo-300 rounded px-2 py-0.5 text-xs text-gray-800 outline-none focus:border-indigo-500 flex-1"
+                                  value={node.name}
+                                  onChange={(e) => handleUpdateAgNode(node.id, 'name', e.target.value)}
+                                  onBlur={() => setEditingKeyId(null)}
+                                  onKeyDown={(e) => e.key === 'Enter' && setEditingKeyId(null)}
+                                />
+                              ) : (
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className={`text-xs font-semibold truncate ${isActive ? 'text-indigo-900' : 'text-gray-800'}`}>
+                                    {node.name}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); setEditingKeyId(node.id); }}
+                                    className="text-gray-400 hover:text-indigo-600 shrink-0"
+                                    title="重命名节点"
+                                  >
+                                    <Edit2 size={12} />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {isActive && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-600 text-white font-medium">
+                                  当前使用
+                                </span>
+                              )}
+                              {agNodes.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleDeleteAgNode(node.id); }}
+                                  className="text-gray-400 hover:text-red-500 transition-colors"
+                                  title="删除此节点"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-1.5 pl-5" onClick={(e) => e.stopPropagation()}>
+                            <input
+                              type="text"
+                              value={node.baseUrl}
+                              onChange={(e) => handleUpdateAgNode(node.id, 'baseUrl', e.target.value)}
+                              placeholder="http://192.168.10.109:8770/v1"
+                              className="w-full bg-white border border-gray-200 rounded-lg px-2.5 py-1 text-[11px] font-mono text-gray-800 focus:outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Selected Node Model Picker */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-gray-700">当前节点模型 (Model Identifier)</label>
+                    <button
+                      type="button"
+                      onClick={() => handleFetchModels('antigravity')}
+                      disabled={fetchingProvider === 'antigravity'}
+                      className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors"
+                    >
+                      <RefreshCw size={12} className={fetchingProvider === 'antigravity' ? 'animate-spin' : ''} />
+                      <span>{fetchingProvider === 'antigravity' ? '获取中...' : '刷新可用模型'}</span>
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={activeNode?.model || localSettings.antigravityModel || 'gemini-3.8-flash-medium'}
+                    onChange={(e) => {
+                      if (activeNode) handleUpdateAgNode(activeNode.id, 'model', e.target.value);
+                      else setLocalSettings(prev => ({ ...prev, antigravityModel: e.target.value }));
+                    }}
+                    list="antigravity-models-list"
+                    placeholder="gemini-3.8-flash-medium / gemini-4-hydrogen-high / claude-sonnet-4-6"
+                    className="w-full bg-white border border-gray-200 rounded-lg px-3 py-2 text-xs font-mono text-gray-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                  />
+
+                  <datalist id="antigravity-models-list">
+                    {Array.from(new Set([
+                      ...(fetchedModels.antigravity || []),
+                      'gemini-3.8-flash-medium',
+                      'gemini-3.8-flash-high',
+                      'gemini-4-hydrogen-high',
+                      'gemini-4-hydrogen-medium',
+                      'claude-sonnet-4-6',
+                      'claude-opus-4-6-thinking',
+                      'gpt-oss-120b-medium',
+                      'flash',
+                      'pro',
+                      'flash_lite'
+                    ])).map(m => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+
+                  {fetchedModels.antigravity.length > 0 && (
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <span className="text-[11px] text-gray-500 whitespace-nowrap">快捷选用:</span>
+                      <select
+                        value={fetchedModels.antigravity.includes(activeNode?.model || localSettings.antigravityModel) ? (activeNode?.model || localSettings.antigravityModel) : ''}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            if (activeNode) handleUpdateAgNode(activeNode.id, 'model', e.target.value);
+                            else setLocalSettings(prev => ({ ...prev, antigravityModel: e.target.value }));
+                          }
+                        }}
+                        className="flex-1 min-w-0 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1 text-xs text-gray-800 font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        <option value="">-- 选择已获取的模型 ({fetchedModels.antigravity.length} 个) --</option>
+                        {fetchedModels.antigravity.map(m => (
+                          <option key={m} value={m}>{m}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {fetchStatus.provider === 'antigravity' && fetchStatus.message && (
+                    <div className={`p-2 rounded-lg text-[11px] flex items-center gap-1.5 ${
+                      fetchStatus.type === 'success' 
+                        ? 'bg-green-50 text-green-700 border border-green-200' 
+                        : 'bg-red-50 text-red-700 border border-red-200'
+                    }`}>
+                      <CheckCircle2 size={13} className="shrink-0" />
+                      <span>{fetchStatus.message}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Test Connection Button & Result */}
           <div className="pt-2">
