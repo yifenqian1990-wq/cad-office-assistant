@@ -443,12 +443,20 @@ Your capabilities cover two main categories:
         throw new Error(finalErrorMsg);
     }
   } else {
-    // Handling DeepSeek & OpenAI Compatible APIs
+    // Handling DeepSeek, OpenAI Compatible & Google Antigravity Bridge APIs
     const isDeepSeek = activeProvider === 'deepseek';
+    const isAntigravity = activeProvider === 'antigravity';
+    const providerLabel = isAntigravity ? 'Google Antigravity' : (isDeepSeek ? 'DeepSeek' : 'OpenAI');
+    const activeAgNode = isAntigravity
+      ? (settings.antigravityNodes || []).find(n => n.id === settings.activeAntigravityNodeId)
+      : undefined;
     
     // Prepare API keys list
     let keysList: { id: string, name: string, key: string }[] = [];
-    if (isDeepSeek) {
+    if (isAntigravity) {
+      const agToken = (activeAgNode?.token || settings.antigravityToken || '').trim() || 'antigravity-local';
+      keysList = [{ id: activeAgNode?.id || 'antigravity', name: activeAgNode?.name || '谷歌反重力网关', key: agToken }];
+    } else if (isDeepSeek) {
       if (settings.deepseekKeys && settings.deepseekKeys.length > 0) {
         keysList = settings.deepseekKeys.filter(k => k.key.trim() !== '');
       } else if (settings.openaiKey) {
@@ -465,13 +473,15 @@ Your capabilities cover two main categories:
     }
 
     // Determine Base URL and Model
-    let rawBaseUrl = isDeepSeek 
-      ? (settings.deepseekBaseUrl || 'https://api.deepseek.com') 
-      : (settings.openaiBaseUrl || 'https://api.openai.com/v1');
+    let rawBaseUrl = isAntigravity
+      ? (activeAgNode?.baseUrl || settings.antigravityBaseUrl || 'http://192.168.10.109:8770/v1')
+      : (isDeepSeek 
+          ? (settings.deepseekBaseUrl || 'https://api.deepseek.com') 
+          : (settings.openaiBaseUrl || 'https://api.openai.com/v1'));
     
     rawBaseUrl = rawBaseUrl.trim().replace(/\/+$/, '');
     if (!rawBaseUrl.startsWith('http://') && !rawBaseUrl.startsWith('https://')) {
-      rawBaseUrl = 'https://' + rawBaseUrl;
+      rawBaseUrl = (isAntigravity ? 'http://' : 'https://') + rawBaseUrl;
     }
 
     let url = rawBaseUrl;
@@ -479,9 +489,11 @@ Your capabilities cover two main categories:
       url = `${url}/chat/completions`;
     }
 
-    const modelName = isDeepSeek 
-      ? (settings.deepseekModel || 'deepseek-chat') 
-      : (settings.openaiModel || 'gpt-4o');
+    const modelName = isAntigravity
+      ? (activeAgNode?.model || settings.antigravityModel || 'gemini-3.8-flash-medium')
+      : (isDeepSeek 
+          ? (settings.deepseekModel || 'deepseek-chat') 
+          : (settings.openaiModel || 'gpt-4o'));
 
     const isReasoner = modelName.toLowerCase().includes('reasoner') || modelName.toLowerCase().includes('r1');
     const oaiMessages: any[] = [];
@@ -578,7 +590,7 @@ Your capabilities cover two main categories:
           } catch {
             errDetail = await res.text();
           }
-          const httpErr: any = new Error(`${isDeepSeek ? 'DeepSeek' : 'OpenAI'} API 错误 (${res.status}): ${errDetail}`);
+          const httpErr: any = new Error(`${providerLabel} API 错误 (${res.status}): ${errDetail}`);
           httpErr.status = res.status;
           httpErr.code = res.status;
           throw httpErr;
@@ -743,7 +755,7 @@ Your capabilities cover two main categories:
         if (abortSignal?.aborted || error?.name === 'AbortError' || error?.message?.includes('aborted')) {
           return;
         }
-        console.error(`${isDeepSeek ? 'DeepSeek' : 'OpenAI'} Error with key "${currentKeyObj.name}":`, error);
+        console.error(`${providerLabel} Error with key "${currentKeyObj.name}":`, error);
         const parsedErr = parseApiError(error);
         const errSummary = parsedErr.message || '网络连接或请求超时';
         attemptedKeys.push({ name: currentKeyObj.name, error: errSummary });
@@ -752,7 +764,7 @@ Your capabilities cover two main categories:
         // 1. 判断是否属于高峰期服务繁忙/过载导致的中断。若是，直接停止并给出明确中断原因，无需轮换备用密钥
         const busyCheck = checkServerBusyError(error, isDeepSeek ? 'DeepSeek' : 'OpenAI');
         if (busyCheck.isBusy) {
-          console.warn(`[${isDeepSeek ? 'DeepSeek' : 'OpenAI'}] 检测到高峰时刻繁忙中断，直接停止并跳过密钥轮换:`, busyCheck.reason);
+          console.warn(`[${providerLabel}] 检测到高峰时刻繁忙中断，直接停止并跳过密钥轮换:`, busyCheck.reason);
           if (fullResponse.trim().length > 0) {
             handleStreamChunk(`\n\n*(⚠️ ${busyCheck.reason})*`);
           }
@@ -760,7 +772,7 @@ Your capabilities cover two main categories:
         }
 
         if (i < keysList.length - 1) {
-          console.warn(`[${isDeepSeek ? 'DeepSeek' : 'OpenAI'}] 密钥 "${currentKeyObj.name}" 调用失败 (${errSummary})，正在自动轮换尝试下一个密钥 "${keysList[i + 1].name}" (${i + 2}/${keysList.length})...`);
+          console.warn(`[${providerLabel}] 密钥 "${currentKeyObj.name}" 调用失败 (${errSummary})，正在自动轮换尝试下一个密钥 "${keysList[i + 1].name}" (${i + 2}/${keysList.length})...`);
           continue;
         } else {
           break;
@@ -769,10 +781,10 @@ Your capabilities cover two main categories:
     }
 
     if (!success) {
-      let finalErrorMsg = lastError || `调用 ${isDeepSeek ? 'DeepSeek' : 'OpenAI'} 接口失败，请检查密钥与网络设置。`;
+      let finalErrorMsg = lastError || `调用 ${providerLabel} 接口失败，请检查密钥与网络设置。`;
       if (keysList.length > 1) {
         const attemptedNames = attemptedKeys.map(k => `"${k.name}"`).join('、');
-        finalErrorMsg = `所有可用的 ${keysList.length} 个 ${isDeepSeek ? 'DeepSeek' : 'OpenAI'} 密钥（${attemptedNames}）均已尝试并失败。\n最后一次错误：${finalErrorMsg}`;
+        finalErrorMsg = `所有可用的 ${keysList.length} 个 ${providerLabel} 密钥（${attemptedNames}）均已尝试并失败。\n最后一次错误：${finalErrorMsg}`;
       }
       throw new Error(finalErrorMsg);
     }
