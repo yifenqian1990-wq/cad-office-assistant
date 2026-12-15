@@ -6,6 +6,38 @@ export interface ApiKey {
   key: string;
 }
 
+export interface AntigravityNode {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  token?: string;
+}
+
+export const DEFAULT_ANTIGRAVITY_NODES: AntigravityNode[] = [
+  {
+    id: 'ag-109',
+    name: '109 手机反重力网关 (24小时在线)',
+    baseUrl: 'http://192.168.10.109:8770/v1',
+    model: 'gemini-3.8-flash-medium',
+    token: ''
+  },
+  {
+    id: 'ag-103-local',
+    name: '电脑本机反重力网关 (127.0.0.1)',
+    baseUrl: 'http://127.0.0.1:8769/v1',
+    model: 'flash',
+    token: ''
+  },
+  {
+    id: 'ag-103-lan',
+    name: '电脑局域网反重力网关 (192.168.10.103)',
+    baseUrl: 'http://192.168.10.103:8769/v1',
+    model: 'flash',
+    token: ''
+  }
+];
+
 export interface AppSettings {
   geminiKey?: string; // deprecated
   geminiKeys: ApiKey[];
@@ -16,7 +48,12 @@ export interface AppSettings {
   openaiKey: string;
   openaiBaseUrl: string;
   openaiModel: string;
-  activeProvider: 'deepseek' | 'gemini' | 'openai';
+  antigravityBaseUrl: string;
+  antigravityModel: string;
+  antigravityToken?: string;
+  antigravityNodes?: AntigravityNode[];
+  activeAntigravityNodeId?: string;
+  activeProvider: 'deepseek' | 'gemini' | 'openai' | 'antigravity';
   agentAddress: string;
   interactionMode: 'CODE' | 'SKILL';
   hasSeenOnboarding: boolean;
@@ -33,6 +70,11 @@ const defaultSettings: AppSettings = {
   openaiKey: '',
   openaiBaseUrl: 'https://api.openai.com/v1',
   openaiModel: 'gpt-4o',
+  antigravityBaseUrl: 'http://192.168.10.109:8770/v1',
+  antigravityModel: 'gemini-3.8-flash-medium',
+  antigravityToken: '',
+  antigravityNodes: DEFAULT_ANTIGRAVITY_NODES,
+  activeAntigravityNodeId: 'ag-109',
   activeProvider: 'deepseek',
   agentAddress: 'ws://127.0.0.1:8765',
   interactionMode: 'CODE',
